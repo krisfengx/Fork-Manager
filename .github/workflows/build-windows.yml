@@ -79,7 +79,12 @@ jobs:
           if (-not (Test-Path $dir)) {
             $dir = "fork_manager-desktop/src-tauri/target/release/bundle/nsis"
           }
-          $exe = Get-ChildItem -Path $dir -Filter "*.exe" -File | Where-Object { $_.Name -notlike "*-setup.exe" } | Select-Object -First 1
+          # Tauri v2 生成的安装包名以 -setup.exe 结尾，优先匹配它；
+          # 没有时再退回到目录中其他 exe（排除卸载器）。
+          $exe = Get-ChildItem -Path $dir -Filter "*-setup.exe" -File | Select-Object -First 1
+          if (-not $exe) {
+            $exe = Get-ChildItem -Path $dir -Filter "*.exe" -File | Where-Object { $_.Name -notlike "uninst*" } | Select-Object -First 1
+          }
           if (-not $exe) { throw "NSIS installer not found in $dir" }
           New-Item -ItemType Directory -Force -Path release | Out-Null
           $out = "release/ForkManager-$v-windows-x64-setup.exe"
