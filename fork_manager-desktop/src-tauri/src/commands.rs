@@ -1967,7 +1967,15 @@ pub fn cmd_open_url(url: String) -> Result<(), String> {
         cmd.spawn().map_err(|e| format!("打开浏览器失败：{}", e))?;
         return Ok(());
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{}", e))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Command::new("xdg-open")
             .arg(&url)
