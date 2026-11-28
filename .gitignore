@@ -1,0 +1,29 @@
+# ---- Dependencies / build output ----
+node_modules/
+**/node_modules/
+**/target/
+**/gen/
+_check_target/
+dist/
+build/
+
+# ---- Logs ----
+*.log
+*.stderr
+*.stdout
+
+# ---- Local tool / IDE caches ----
+.workbuddy/
+.workbuddy-ai/
+.vscode/
+.idea/
+*.swp
+
+# ---- WebView / runtime data ----
+webview-data/
+EBWebView/
+
+# ---- OS files ----
+.DS_Store
+Thumbs.db
+desktop.ini

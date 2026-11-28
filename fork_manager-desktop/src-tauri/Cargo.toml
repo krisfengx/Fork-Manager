@@ -1,0 +1,22 @@
+[package]
+name = "fork-manager"
+version = "0.1.0"
+description = "Fork Manager - 可视化 fork 同步控制台"
+authors = ["fengjay01"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "fork_manager_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+getrandom = "0.2"

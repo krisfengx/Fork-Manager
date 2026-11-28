@@ -1,0 +1,101 @@
+name: Build Linux
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (without leading v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux x86_64 AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libfuse2 \
+            file
+
+      - name: Sync version metadata
+        env:
+          FM_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          v="${FM_VERSION#v}"
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?(\+[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "Invalid version: $v" >&2
+            exit 1
+          fi
+          python3 - "$v" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          v = sys.argv[1]
+          for name in ("fork_manager-desktop/package.json", "fork_manager-desktop/src-tauri/tauri.conf.json"):
+              p = Path(name)
+              data = json.loads(p.read_text(encoding="utf-8"))
+              data["version"] = v
+              p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          cargo = Path("fork_manager-desktop/src-tauri/Cargo.toml")
+          cargo.write_text(re.sub(r'(?m)^(version\s*=\s*)"[^"]+"', rf'\1"{v}"', cargo.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+          print("Synced version to", v)
+          PY
+
+      - name: Install frontend dependencies
+        working-directory: fork_manager-desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Tauri app (AppImage)
+        working-directory: fork_manager-desktop
+        run: npm run tauri:build -- --target x86_64-unknown-linux-gnu --bundles appimage
+
+      - name: Locate and rename AppImage
+        env:
+          FM_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          v="${FM_VERSION#v}"
+          dir="fork_manager-desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage"
+          if [ ! -d "$dir" ]; then
+            dir="fork_manager-desktop/src-tauri/target/release/bundle/appimage"
+          fi
+          appimage=$(find "$dir" -maxdepth 1 -name "*.AppImage" -type f | head -n 1)
+          if [ -z "$appimage" ]; then
+            echo "AppImage not found in $dir" >&2
+            exit 1
+          fi
+          mkdir -p release
+          out="release/ForkManager-$v-linux-x64.AppImage"
+          cp "$appimage" "$out"
+          chmod +x "$out"
+          ls -lh "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForkManager-${{ inputs.version }}-linux-x64
+          path: release/*
+          if-no-files-found: error

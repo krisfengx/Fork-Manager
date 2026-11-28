@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-gnu]
+linker = "D:/A-Develop/MSYS2/ucrt64/bin/gcc.exe"
+ar = "D:/A-Develop/MSYS2/ucrt64/bin/ar.exe"

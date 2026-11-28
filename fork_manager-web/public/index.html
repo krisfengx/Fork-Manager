@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Fork Manager · Fork 同步控制台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">跳到主内容</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="/icon.svg" alt="" class="brand-icon" width="28" height="28">
+      <span>Fork Manager</span>
+    </div>
+    <div id="status" class="status-pill" role="status">正在检查 GitHub CLI...</div>
+    <button id="langToggle" type="button" class="lang-toggle" data-lang-toggle title="Switch to English" aria-label="Switch to English">EN</button>
+    <div id="authArea" class="auth-area">
+      <button id="loginBtn" type="button">GitHub 登录</button>
+    </div>
+    <button id="refreshRepos" type="button" class="primary">刷新仓库</button>
+  </header>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <main id="mainContent" tabindex="-1">
+    <div class="page-heading">
+      <div>
+        <h1>Fork 同步控制台</h1>
+        <p>集中管理 fork 的上游同步、workflow、Release 镜像与 Actions 密钥。</p>
+      </div>
+      <div class="stat-row" aria-label="概览">
+        <div class="stat">
+          <span class="stat-label">仓库</span>
+          <strong id="statRepos">0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">已选</span>
+          <strong id="statSelected">0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">缺失 Release</span>
+          <strong id="statMissing">-</strong>
+        </div>
+      </div>
+    </div>
+
+    <section class="card" aria-labelledby="globalTitle">
+      <div class="section-head">
+        <div>
+          <h2 id="globalTitle">全局默认值</h2>
+          <p class="visually-hidden">留空表示不为所有仓库预设；可在每个仓库的“配置”里单独填写。</p>
+        </div>
+      </div>
+      <form id="globalForm" class="settings-grid">
+        <div class="field">
+          <label for="cfgUpstream">默认上游仓库</label>
+          <span class="visually-hidden" id="upstreamHint">格式 owner/repo；可留空，安装时自动识别 fork 父仓库</span>
+          <input id="cfgUpstream" name="upstream" type="text" placeholder="owner/repo" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="upstreamHint" data-error="upstreamError">
+          <span class="error-msg" id="upstreamError">请输入 owner/repo 格式，或留空。</span>
+        </div>
+        <div class="field">
+          <label for="cfgBranch">默认分支</label>
+          <input id="cfgBranch" name="branch" type="text" placeholder="master" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="master">
+        </div>
+        <div class="field">
+          <label for="cfgSecretName">Secret 名</label>
+          <input id="cfgSecretName" name="secretName" type="text" placeholder="SYNC_PAT" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="SYNC_PAT">
+        </div>
+        <div class="field">
+          <label for="cfgWorkflowPath">Workflow 路径</label>
+          <input id="cfgWorkflowPath" name="workflowPath" type="text" placeholder=".github/workflows/sync-upstream.yml" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value=".github/workflows/sync-upstream.yml">
+        </div>
+        <div class="field">
+          <label for="cfgTagPrefix">快照 tag 前缀</label>
+          <input id="cfgTagPrefix" name="tagPrefix" type="text" placeholder="pre-sync/" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="pre-sync/">
+        </div>
+        <fieldset class="field field-radio field-wide">
+          <legend>Release 同步</legend>
+          <div class="segmented">
+            <label class="segment" for="cfgModeAll">
+              <input id="cfgModeAll" name="releaseMode" type="radio" value="all" checked>
+              <span>同步全部缺失 Release</span>
+            </label>
+            <label class="segment" for="cfgModeLatest">
+              <input id="cfgModeLatest" name="releaseMode" type="radio" value="latest">
+              <span>仅同步最新 Release</span>
+            </label>
+            <label class="segment" for="cfgModeNone">
+              <input id="cfgModeNone" name="releaseMode" type="radio" value="none">
+              <span>不同步 Release</span>
+            </label>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="repoTitle">
+      <div class="section-head">
+        <div>
+          <h2 id="repoTitle">仓库</h2>
+          <p id="repoSummary" class="hint">正在加载...</p>
+        </div>
+        <div class="toolbar">
+          <label class="sort-control">
+            <span>排序</span>
+            <select id="sortSelect" aria-label="仓库排序方式"></select>
+          </label>
+          <button id="openBatch" type="button" class="primary">批量操作 / 日志</button>
+          <button id="checkSelected" type="button">检查选中</button>
+          <button id="selectAll" type="button">全选</button>
+          <button id="clearSelection" type="button">清空选择</button>
+        </div>
+      </div>
+      <div class="table-wrap" role="region" aria-labelledby="repoTableCaption" tabindex="0">
+        <table class="repo-table">
+          <caption id="repoTableCaption" class="visually-hidden">仓库列表及同步状态</caption>
+          <thead>
+            <tr>
+              <th class="col-check" scope="col"><span class="visually-hidden">选择</span></th>
+              <th scope="col" data-sort-col="name" aria-sort="none">仓库</th>
+              <th scope="col" data-sort-col="kind" aria-sort="none">
+                <span class="th-with-filter">
+                  属性
+                  <select id="kindFilter" class="kind-select" aria-label="按属性过滤仓库">
+                    <option value="all">All</option>
+                    <option value="fork">Fork</option>
+                    <option value="original">Original</option>
+                  </select>
+                </span>
+              </th>
+              <th scope="col" data-sort-col="branch" aria-sort="none">默认分支</th>
+              <th scope="col" data-sort-col="workflow" aria-sort="none">Workflow</th>
+              <th scope="col" data-sort-col="secret" aria-sort="none">Secret</th>
+              <th scope="col" data-sort-col="release" aria-sort="none">Release</th>
+              <th scope="col" data-sort-col="run" aria-sort="none">最近运行</th>
+              <th class="col-actions" scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody id="repoBody">
+            <tr><td colspan="9" class="muted">正在加载仓库...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card related-links" aria-labelledby="relatedTitle">
+      <div class="section-head related-head">
+        <div class="related-heading">
+          <span class="related-heading-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+          </span>
+          <h2 id="relatedTitle">相关链接</h2>
+        </div>
+      </div>
+      <div class="related-link-grid">
+        <a class="related-link" href="https://github.com/fengjay01/Fork-Manager" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上打开项目仓库（新窗口）">
+          <span class="related-link-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path></svg>
+          </span>
+          <span class="related-link-label">项目仓库</span>
+          <svg class="related-link-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+        </a>
+        <a class="related-link" href="https://github.com/fengjay01/Fork-Manager/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" aria-label="查看 GPL-3.0 许可证（新窗口）">
+          <span class="related-link-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg>
+          </span>
+          <span class="related-link-label">GPL-3.0 许可证</span>
+          <svg class="related-link-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+        </a>
+      </div>
+    </section>
+
+  </main>
+
+  <dialog id="batchDialog" closedby="any" aria-labelledby="batchDialogTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="batchDialogTitle">批量操作与日志</h2>
+        <p class="hint">对勾选的仓库按顺序执行，避免 API 限流。</p>
+      </div>
+      <button id="closeBatch" type="button" class="icon-button" aria-label="关闭批量操作弹窗" autofocus>关闭</button>
+    </div>
+    <div class="batch-grid">
+      <section aria-labelledby="batchTitle">
+        <h3 id="batchTitle">批量操作</h3>
+        <div class="field">
+          <label for="batchPat">PAT（仅本次使用，不会保存） <a class="pat-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener" title="创建 fine-grained PAT">获取 PAT ↗</a></label>
+          <span class="hint" id="patHint">fine-grained PAT，需要 Contents 与 Workflows 写权限</span>
+          <input id="batchPat" type="password" placeholder="粘贴 PAT" autocomplete="off" aria-describedby="patHint">
+        </div>
+        <div class="button-row">
+          <button id="batchCheck" type="button">批量检查</button>
+          <button id="batchSetSecret" type="button">批量设置密钥</button>
+          <button id="batchInstall" type="button">批量安装</button>
+          <button id="batchSync" type="button">批量同步</button>
+          <button id="batchAll" type="button" class="primary">一键配置并同步</button>
+        </div>
+      </section>
+      <section aria-labelledby="logTitle">
+        <div class="section-head">
+          <h3 id="logTitle">总日志</h3>
+          <button id="clearLog" type="button">清空</button>
+        </div>
+        <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="repoLogDialog" closedby="any" aria-labelledby="repoLogDialogTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="repoLogDialogTitle">项目日志</h2>
+        <p id="repoLogRepo" class="hint"></p>
+      </div>
+      <button id="closeRepoLog" type="button" class="icon-button" aria-label="关闭项目日志弹窗" autofocus>关闭</button>
+    </div>
+    <div class="section-head">
+      <span class="hint">只显示该项目的操作记录。</span>
+      <button id="clearRepoLog" type="button">清空</button>
+    </div>
+    <div id="repoLogContent" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+  </dialog>
+
+  <dialog id="checkDialog" closedby="closerequest" aria-labelledby="checkDialogTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="checkDialogTitle">检查结果</h2>
+        <p id="checkRepo" class="hint"></p>
+      </div>
+      <button id="closeCheck" type="button" class="icon-button" aria-label="关闭检查结果弹窗" autofocus>关闭</button>
+    </div>
+    <div id="checkContent"></div>
+    <div id="checkSteps" class="config-steps" hidden>
+      <div class="config-steps-head">
+        <span>执行日志（实时）</span>
+        <button id="clearCheckSteps" type="button" class="link-button">清空</button>
+      </div>
+      <div id="checkStepList" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </div>
+  </dialog>
+
+  <dialog id="authDialog" closedby="any" aria-labelledby="authDialogTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="authDialogTitle">添加 GitHub 账号</h2>
+        <p class="hint">选择一种方式登录，完成后自动回到这里。</p>
+      </div>
+      <button id="closeAuth" type="button" class="icon-button" aria-label="关闭登录说明弹窗" autofocus>关闭</button>
+    </div>
+    <div id="authDialogContent"></div>
+  </dialog>
+
+  <dialog id="configDialog" closedby="any" aria-labelledby="configTitle">
+    <form id="configForm">
+      <div class="dialog-header">
+        <div>
+          <h2 id="configTitle">单仓库配置</h2>
+          <p id="configRepo" class="hint"></p>
+        </div>
+        <button id="closeConfig" type="button" class="icon-button" aria-label="关闭配置弹窗">关闭</button>
+      </div>
+      <div class="config-grid">
+        <div class="field">
+          <label for="repoUpstream">上游仓库</label>
+          <span class="visually-hidden" id="repoUpstreamHint">格式 owner/repo；留空则自动使用所选 fork 的父仓库</span>
+          <input id="repoUpstream" type="text" placeholder="owner/repo" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="repoUpstreamHint" data-error="repoUpstreamError">
+          <span class="hint" id="configMetaHint" aria-live="polite"></span>
+          <span class="error-msg" id="repoUpstreamError">请输入 owner/repo 格式。</span>
+        </div>
+        <div class="field">
+          <label for="repoBranch">分支</label>
+          <input id="repoBranch" type="text" placeholder="master" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="repoSecret">Secret 名</label>
+          <input id="repoSecret" type="text" placeholder="SYNC_PAT" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="repoWorkflow">Workflow 路径</label>
+          <input id="repoWorkflow" type="text" placeholder=".github/workflows/sync-upstream.yml" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="repoTagPrefix">快照 tag 前缀</label>
+          <input id="repoTagPrefix" type="text" placeholder="pre-sync/" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </div>
+        <fieldset class="field field-radio field-wide">
+          <legend>Release 同步</legend>
+          <div class="segmented">
+            <label class="segment" for="repoModeAll">
+              <input id="repoModeAll" name="repoReleaseMode" type="radio" value="all" checked>
+              <span>同步全部缺失 Release</span>
+            </label>
+            <label class="segment" for="repoModeLatest">
+              <input id="repoModeLatest" name="repoReleaseMode" type="radio" value="latest">
+              <span>仅同步最新 Release</span>
+            </label>
+            <label class="segment" for="repoModeNone">
+              <input id="repoModeNone" name="repoReleaseMode" type="radio" value="none">
+              <span>不同步 Release</span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="field field-wide">
+          <label for="repoPat">PAT（仅本次使用，不会保存） <a class="pat-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener" title="创建 fine-grained PAT">获取 PAT ↗</a></label>
+          <input id="repoPat" type="password" placeholder="留空则使用批量操作区的 PAT" autocomplete="off">
+        </div>
+      </div>
+      <p class="hint">保存配置只存参数，不存 PAT。执行“设置密钥”或“一键配置”时才会使用上面的 PAT。</p>
+      <div id="configStatus" class="action-status" role="status" aria-live="polite"></div>
+      <div id="configSteps" class="config-steps" hidden>
+        <div class="config-steps-head">
+          <span>执行日志（实时）</span>
+          <button id="clearConfigSteps" type="button" class="link-button">清空</button>
+        </div>
+        <div id="configStepList" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+      </div>
+      <div class="dialog-actions">
+        <button id="configCancel" type="button" class="danger" disabled title="终止正在进行的配置">取消配置</button>
+        <button id="saveConfig" type="button">保存配置</button>
+        <button id="configInstall" type="button">安装/更新</button>
+        <button id="configSecret" type="button">设置密钥</button>
+        <button id="configSync" type="button">同步</button>
+        <button id="configAll" type="button" class="primary">一键配置并同步</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="detailDialog" closedby="closerequest" aria-labelledby="detailTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="detailTitle">仓库详情</h2>
+        <p id="detailRepo" class="hint"></p>
+      </div>
+      <div class="dialog-header-actions">
+        <button id="detailRefresh" type="button" title="重新拉取详情数据">刷新详情</button>
+        <button id="closeDetail" type="button" class="icon-button" aria-label="关闭详情弹窗" autofocus>关闭</button>
+      </div>
+    </div>
+    <div id="detailContent"></div>
+    <div id="detailSteps" class="config-steps" hidden>
+      <div class="config-steps-head">
+        <span>执行日志（实时）</span>
+        <button id="clearDetailSteps" type="button" class="link-button">清空</button>
+      </div>
+      <div id="detailStepList" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </div>
+  </dialog>
+
+  <dialog id="releaseDialog" closedby="closerequest" aria-labelledby="releaseTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="releaseTitle">Releases / Tags 管理</h2>
+        <p id="releaseRepo" class="hint"></p>
+      </div>
+      <button id="closeRelease" type="button" class="icon-button" aria-label="关闭 Releases 弹窗" autofocus>关闭</button>
+    </div>
+    <div class="release-toolbar">
+      <label class="checkbox-label release-all"><input type="checkbox" id="releaseSelectAll"> 全选</label>
+      <button id="releaseRefresh" type="button">刷新列表</button>
+      <button id="releaseDeleteSelected" type="button" class="danger" disabled>删除选中</button>
+      <button id="releaseDeleteAll" type="button" class="danger">一键删除全部</button>
+      <div class="release-dropdown">
+        <button id="releaseSyncToggle" type="button" aria-haspopup="true" aria-expanded="false">同步 Release <span class="caret" aria-hidden="true">▾</span></button>
+        <div id="releaseSyncMenu" class="release-dropdown-menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-sync-mode="missing">同步缺失项</button>
+          <button type="button" role="menuitem" data-sync-mode="latest">同步最新</button>
+          <button type="button" role="menuitem" data-sync-mode="selected">同步选中项</button>
+        </div>
+      </div>
+      <span class="release-snapshot-group">
+        <input id="releasePrefix" type="text" aria-label="快照 tag 前缀" placeholder="快照前缀 pre-sync/">
+        <button id="releaseSnapshot" type="button">创建快照 tag</button>
+      </span>
+    </div>
+    <div id="releaseStatus" class="action-status" role="status" aria-live="polite"></div>
+    <div id="releaseContent" class="release-content"><p class="muted">加载中...</p></div>
+    <div id="releaseSteps" class="config-steps" hidden>
+      <div class="config-steps-head">
+        <span>执行日志（实时）</span>
+        <button id="clearReleaseSteps" type="button" class="link-button">清空</button>
+      </div>
+      <div id="releaseStepList" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </div>
+  </dialog>
+
+  <dialog id="syncDialog" closedby="any" aria-labelledby="syncDialogTitle">
+    <div class="dialog-header">
+      <div>
+        <h2 id="syncDialogTitle">同步进度</h2>
+        <p id="syncRepo" class="hint"></p>
+      </div>
+      <button id="closeSync" type="button" class="icon-button" aria-label="关闭同步弹窗" autofocus>关闭</button>
+    </div>
+    <div id="syncStatus" class="action-status" role="status" aria-live="polite"></div>
+    <div id="syncSteps" class="config-steps">
+      <div class="config-steps-head">
+        <span>执行日志（实时）</span>
+        <button id="clearSyncSteps" type="button" class="link-button">清空</button>
+      </div>
+      <div id="syncStepList" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </div>
+  </dialog>
+
+  <div id="liveStatus" class="visually-hidden" aria-live="polite"></div>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

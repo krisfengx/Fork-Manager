@@ -1,0 +1,9 @@
+{
+  "name": "fork-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local web UI for managing fork sync workflows and GitHub Actions secrets",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

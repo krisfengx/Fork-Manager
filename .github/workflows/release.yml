@@ -1,0 +1,171 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        type: string
+      target:
+        description: "Build target"
+        required: true
+        default: all
+        type: choice
+        options: [all, windows, macos, linux]
+      release_type:
+        description: "Release mode"
+        required: true
+        default: prerelease
+        type: choice
+        options: [build-only, prerelease, stable]
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Validate release plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      target: ${{ steps.plan.outputs.target }}
+      publish: ${{ steps.plan.outputs.publish }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version, target and release policy
+        id: plan
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TARGET: ${{ inputs.target || 'all' }}
+          INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # tag push 用 ref 名，手动触发用输入
+          if [ "$EVENT_NAME" = "push" ]; then
+            raw="$REF_NAME"
+          else
+            raw="$INPUT_VERSION"
+          fi
+          version="${raw#v}"
+          # 语义化版本校验（允许预发布/构建元数据后缀）
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?(\+[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "Invalid semantic version: $version" >&2
+            exit 1
+          fi
+          # 目标平台白名单校验
+          case "$INPUT_TARGET" in
+            all|windows|macos|linux) ;;
+            *) echo "Invalid target: $INPUT_TARGET" >&2; exit 1 ;;
+          esac
+          # 发布策略：tag push 无输入时默认 prerelease；手动触发按选择
+          publish=false
+          prerelease=false
+          rtype="$INPUT_RELEASE_TYPE"
+          if [ "$EVENT_NAME" = "push" ] && [ -z "$rtype" ]; then
+            rtype="prerelease"
+          fi
+          case "$rtype" in
+            build-only) publish=false ;;
+            prerelease) publish=true; prerelease=true ;;
+            stable) publish=true; prerelease=false ;;
+            *) echo "Invalid release_type: $rtype" >&2; exit 1 ;;
+          esac
+          {
+            echo "version=$version"
+            echo "tag=v${version}"
+            echo "target=$INPUT_TARGET"
+            echo "publish=$publish"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version: $version | Target: $INPUT_TARGET | Publish: $publish | Prerelease: $prerelease"
+
+  windows:
+    name: Windows (NSIS)
+    needs: preflight
+    if: needs.preflight.outputs.target == 'all' || needs.preflight.outputs.target == 'windows'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+
+  macos:
+    name: macOS (DMG, arm64)
+    needs: preflight
+    if: needs.preflight.outputs.target == 'all' || needs.preflight.outputs.target == 'macos'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+
+  linux:
+    name: Linux (AppImage)
+    needs: preflight
+    if: needs.preflight.outputs.target == 'all' || needs.preflight.outputs.target == 'linux'
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [preflight, windows, macos, linux]
+    if: >-
+      always() && needs.preflight.result == 'success' &&
+      needs.preflight.outputs.publish == 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List and verify artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Collected artifacts:"
+          find artifacts -maxdepth 2 -type f -printf '%f  %s bytes\n' | sort
+          count=$(find artifacts -maxdepth 2 -type f | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "No release artifacts found" >&2
+            exit 1
+          fi
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.preflight.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Fork Manager v${{ needs.preflight.outputs.version }}
+          prerelease: ${{ needs.preflight.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: artifacts/*

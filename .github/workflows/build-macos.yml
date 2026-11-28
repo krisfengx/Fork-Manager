@@ -1,0 +1,93 @@
+name: Build macOS
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (without leading v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS arm64 DMG
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Verify arm64 host
+        run: |
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "macOS release requires an arm64 runner" >&2
+            exit 1
+          fi
+
+      - name: Sync version metadata
+        env:
+          FM_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          v="${FM_VERSION#v}"
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?(\+[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "Invalid version: $v" >&2
+            exit 1
+          fi
+          python3 - "$v" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          v = sys.argv[1]
+          for name in ("fork_manager-desktop/package.json", "fork_manager-desktop/src-tauri/tauri.conf.json"):
+              p = Path(name)
+              data = json.loads(p.read_text(encoding="utf-8"))
+              data["version"] = v
+              p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          cargo = Path("fork_manager-desktop/src-tauri/Cargo.toml")
+          cargo.write_text(re.sub(r'(?m)^(version\s*=\s*)"[^"]+"', rf'\1"{v}"', cargo.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+          print("Synced version to", v)
+          PY
+
+      - name: Install frontend dependencies
+        working-directory: fork_manager-desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Tauri app (DMG)
+        working-directory: fork_manager-desktop
+        run: npm run tauri:build -- --target aarch64-apple-darwin --bundles dmg
+
+      - name: Locate and rename DMG
+        env:
+          FM_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          v="${FM_VERSION#v}"
+          dir="fork_manager-desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          if [ ! -d "$dir" ]; then
+            dir="fork_manager-desktop/src-tauri/target/release/bundle/dmg"
+          fi
+          dmg=$(find "$dir" -maxdepth 1 -name "*.dmg" -type f | head -n 1)
+          if [ -z "$dmg" ]; then
+            echo "DMG not found in $dir" >&2
+            exit 1
+          fi
+          mkdir -p release
+          out="release/ForkManager-$v-macos-arm64.dmg"
+          cp "$dmg" "$out"
+          ls -lh "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForkManager-${{ inputs.version }}-macos-arm64
+          path: release/*
+          if-no-files-found: error
