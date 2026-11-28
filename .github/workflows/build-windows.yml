@@ -53,7 +53,9 @@ jobs:
           # Cargo.toml：只替换 [package] 段的第一个 version
           $cargo = "$root/src-tauri/Cargo.toml"
           $text = Get-Content -LiteralPath $cargo -Raw
-          $text = [regex]::Replace($text, '(?m)^(version\s*=\s*")[^"]+(")', "`$1$v`$2", 1)
+          # 用 ${1}/${2} 显式引用捕获组：若版本号以数字开头，`$1$v` 会被正则当成 $10 等组号而失效。
+          $replacement = '${1}' + $v + '${2}'
+          $text = [regex]::Replace($text, '(?m)^(version\s*=\s*")[^"]+(")', $replacement, 1)
           Set-Content -LiteralPath $cargo -Value $text -Encoding UTF8
           Write-Host "Synced version to $v"
 
