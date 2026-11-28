@@ -19,9 +19,9 @@ Available as both a Node.js web app and a Tauri desktop app, powered by the [Git
 
 <p>
   <a href="./README.md">简体中文</a> &middot;
-  <a href="https://github.com/fengjay01/Fork-Manager">GitHub</a> &middot;
-  <a href="https://github.com/fengjay01/Fork-Manager/issues">Issues</a> &middot;
-  <a href="https://github.com/fengjay01/Fork-Manager/releases">Releases</a> &middot;
+  <a href="https://github.com/krisfengx/Fork-Manager">GitHub</a> &middot;
+  <a href="https://github.com/krisfengx/Fork-Manager/issues">Issues</a> &middot;
+  <a href="https://github.com/krisfengx/Fork-Manager/releases">Releases</a> &middot;
   <a href="./LICENSE">License</a>
 </p>
 
